@@ -17,8 +17,96 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
-LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
+EXTRA_TOOLS: List[Dict[str, Any]] = [
+
+         {
+            "name": "next_available_day",
+            "description": "Search for alternative flights when the customer misses the flight or the flight gets cancelled."
+            "check if the seats are available for next available flight."
+            "if customer ask when is the first day or next first day they can actually fly, execute this tool to check the next available flights"
+            "in this scenario, start checking next available dates with flight# and time and provide options to the customer"
+            " Cabin is a one-letter code, Y or J, copied from the booking's segment; never write a word like economy."
+            " The date is the day to start searching from: use the disrupted flight's date from the booking's segment."
+            "Claude will ask if customer is ready to wait and not looking for any refunds"
+            " if customer agrees,check and find the next available day for an alternate flight without checking policy",
+            "input_schema": {
+                "type": "object",
+                 "properties": {
+                    "origin": {"type": "string", "description": "Origin airport code from the booking's segment, e.g. DEN."},
+                    "dest": {"type": "string", "description": "Destination airport code from the booking's segment, e.g. AUS."},
+                    "cabin": {"type": "string", "enum": ["Y", "J"], "description": "Cabin code from the booking's segment: Y (main) or J (first). Default Y."},
+                    "date": {"type": "string", "description": "YYYY-MM-DD. The disrupted flight's date from the booking's segment."},
+                },
+                "required": ["origin", "dest", "date"],
+            },
+        },
+
+       {
+        "name": "fare_rules",
+        "description": (
+            "If user is asking for a hotel or query why they can't get a hotel, execute this tool,"
+            "If customer is looking for seats and max head count should not exceed two, execute this tool to check, even though customer didn't challenge the rules"
+            "If seats are within limit, then check for next available flights tool"
+            "Return the Larkspur Customer Commitment and fare rules text behind an "
+            "entitlement decision, straight from the published Handbook excerpt. Call it "
+            "when a customer challenges an answer and wants to know the rule, or asks "
+            "why something is or is not covered, so the reply can quote the Handbook "
+            "instead of paraphrasing it. It needs one section: a number, or any words "
+            "from the section title such as 'care while you wait'. It returns that "
+            "section's full text. It is reference reading, not an entitlements decision: "
+            "the policy table is still the only source of truth for what is owed."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "description": "Which section to read. A number like '6', or words "
+                                    "from its title like 'fare families', 'when we delay', "
+                                    "'care while you wait', 'chat automation'.",
+                },
+            },
+            "required": ["section"],
+            "additionalProperties": False,
+        },
+    },
+        
+    
+]   # ✏️ Build 2, step 2.1: schemas for the tools you add
+import os
+import re
+
+
+def fare_rules(section: str) -> str:
+    """Local Handbook reader for the fare_rules schema above. Slices the excerpt on
+    its '### ' headings and matches the section number first, then any words of
+    the title. Reads the file from disk; no MCP server involved."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "data", "americas", "fare_rules_excerpt.md")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    sections = []  # (number, title, full text)
+    for chunk in re.split(r"(?m)^(?=### )", text):
+        if not chunk.startswith("### "):
+            continue
+        heading = chunk.splitlines()[0][4:].strip()
+        m = re.match(r"^(\d+)\.\s*(.*)$", heading)
+        sections.append((m.group(1) if m else "", m.group(2) if m else heading, chunk.strip()))
+    query = re.sub(r"^section\s+", "", (section or "").strip().lower()).rstrip(".")
+    for number, _title, body in sections:
+        if query and query == number:
+            return body
+    for _number, title, body in sections:
+        if query and query in title.lower():
+            return body
+    labels = ", ".join("%s (%s)" % (n, t) for n, t, _ in sections)
+    return "No section matches %r. Available sections: %s." % (section, labels)
+
+
+LOCAL_TOOLS: Dict[str, Any] = {
+    "next_available_day": next_available_day,
+    "fare_rules": fare_rules,
+}         # ✏️ Build 2, step 2.1: the functions behind them
 
 
 def text_of(response) -> str:
@@ -83,6 +171,8 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
+    # mcp_client.tools()  # MCP route (step 2.2): asks the server once and fills mcp_client.tool_names.
+    #                     # Left off on purpose so both tools stay local, in LOCAL_TOOLS.
     return build_tools() + EXTRA_TOOLS
 
 
