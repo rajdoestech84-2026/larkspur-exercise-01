@@ -17,7 +17,9 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = [
+# Step 2.2: next_available_day and fare_rules are now owned by the MCP server, so their
+# step 2.1 schemas stay here for reference but are no longer offered from agent.py.
+_STEP_2_1_SCHEMAS: List[Dict[str, Any]] = [
 
          {
             "name": "next_available_day",
@@ -70,9 +72,37 @@ EXTRA_TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
-        
+
+    {
+        "name": "departures_in_window",
+        "description": "List the flights still scheduled to leave a given airport on a given date "
+        "between two local times. Use it when a passenger asks what is leaving an airport "
+        "in a time window (for example 'what is still leaving Denver this afternoon?') "
+        "and the answer is not tied to their own booking. You need the three-letter "
+        "airport code, the date as YYYY-MM-DD (take it from the booking or flight "
+        "status you already looked up), and the window as 24-hour HH:MM local times; "
+        "convert words like 'afternoon' to a window such as 12:00 to 18:00 yourself. "
+        "Returns flight number, destination, scheduled departure, status and seats "
+        "left in economy and business. Cancelled flights are left out. It is "
+        "read-only: it does not hold a seat or rebook anyone. To change a booking, "
+        "use search_alternatives, check_policy, hold_seat and confirm_rebooking.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "airport": {"type": "string", "description": "Three-letter origin airport code, e.g. DEN."},
+                "date": {"type": "string", "description": "Departure date, YYYY-MM-DD."},
+                "start_time": {"type": "string", "description": "Window start, 24-hour HH:MM local time, e.g. 12:00."},
+                "end_time": {"type": "string", "description": "Window end, 24-hour HH:MM local time, e.g. 18:00."},
+            },
+            "required": ["airport", "date", "start_time", "end_time"],
+        },
+    },
+       
     
-]   # ✏️ Build 2, step 2.1: schemas for the tools you add
+]
+EXTRA_TOOLS: List[Dict[str, Any]] = [   # ✏️ Build 2, step 2.1: schemas for the tools you add
+    t for t in _STEP_2_1_SCHEMAS if t["name"] == "departures_in_window"
+]
 import os
 import re
 
@@ -103,10 +133,39 @@ def fare_rules(section: str) -> str:
     return "No section matches %r. Available sections: %s." % (section, labels)
 
 
-LOCAL_TOOLS: Dict[str, Any] = {
+def departures_in_window(airport: str, date: str, start_time: str, end_time: str) -> Dict[str, Any]:
+    """Local flights.csv reader for the departures_in_window schema above.
+    Flights leaving `airport` on `date` with a scheduled departure between
+    start_time and end_time (inclusive, HH:MM). Cancelled flights are left out."""
+    from support import mock_backend
+    code = (airport or "").strip().upper()
+    flights = []
+    for row in mock_backend.load_flights():
+        if row["origin"] != code or row["date"] != date:
+            continue
+        if row["status"] == "CANCELLED":
+            continue
+        if not (start_time <= row["sched_dep_local"] <= end_time):
+            continue
+        flights.append({
+            "flight_no": row["flight_no"],
+            "dest": row["dest"],
+            "sched_dep_local": row["sched_dep_local"],
+            "status": row["status"],
+            "seats_left_Y": row["seats_left_Y"],
+            "seats_left_J": row["seats_left_J"],
+        })
+    flights.sort(key=lambda f: f["sched_dep_local"])
+    return {"airport": code, "date": date, "window": [start_time, end_time], "flights": flights}
+
+
+_STEP_2_1_FUNCTIONS: Dict[str, Any] = {   # kept for reference; both now run over MCP (step 2.2)
     "next_available_day": next_available_day,
     "fare_rules": fare_rules,
-}         # ✏️ Build 2, step 2.1: the functions behind them
+}
+LOCAL_TOOLS: Dict[str, Any] = {   # ✏️ Build 2, step 2.1: the functions behind them
+    "departures_in_window": departures_in_window,
+}
 
 
 def text_of(response) -> str:
@@ -171,9 +230,9 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
-    # mcp_client.tools()  # MCP route (step 2.2): asks the server once and fills mcp_client.tool_names.
-    #                     # Left off on purpose so both tools stay local, in LOCAL_TOOLS.
-    return build_tools() + EXTRA_TOOLS
+    # Step 2.2: the MCP server's schemas (fare_rules, next_available_day) join the list, and
+    # tools() fills mcp_client.tool_names so tool_results routes those names to the server.
+    return build_tools() + EXTRA_TOOLS + mcp_client.tools()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
