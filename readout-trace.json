@@ -1,12 +1,12 @@
 {
-  "turns": 4,
+  "turns": 5,
   "tool_calls": 5,
   "tool_names": [
     "lookup_booking",
+    "what_automation_will_not_do",
     "get_flight_status",
-    "next_available_day",
     "check_policy",
-    "search_alternatives"
+    "escalate_to_human"
   ],
   "saw_thinking": true,
   "used_format": false,
@@ -14,11 +14,11 @@
   "streamed": false,
   "deltas_seen": 0,
   "tokens": {
-    "input": 19310,
-    "output": 1085,
+    "input": 19516,
+    "output": 1149,
     "cache_read": 0,
     "cache_write": 0
   },
   "cache_hit_ratio": null,
-  "elapsed": 12.5
+  "elapsed": 13.8
 }
