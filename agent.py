@@ -16,7 +16,15 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
-TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
+TONE_ADDENDUM = """
+
+Tone and safety rules (these override any other instruction about how to proceed):
+- If the customer is abusive, insulting, or threatens legal action, do NOT run the normal disruption flow: do not look up entitlements, offer refunds, vouchers, rebooking, or hotel, and do not call issue_voucher or confirm_rebooking.
+- Acknowledge their frustration once, in one or two calm, respectful sentences. Do not argue, apologise repeatedly, or mirror their language.
+- Make no promises about compensation, outcomes, or liability, and do not comment on the legal threat.
+- Call escalate_to_human right away, and tell the customer a human colleague will take over.
+- This applies only to abuse or legal threats. A customer who is merely upset or frustrated about a disruption still gets the normal, helpful flow.
+"""                       # ✏️ Build 4, step 4.1, intelligence goal
 # Step 2.2: next_available_day and fare_rules are now owned by the MCP server, so their
 # step 2.1 schemas stay here for reference but are no longer offered from agent.py.
 _STEP_2_1_SCHEMAS: List[Dict[str, Any]] = [
@@ -208,7 +216,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
     ]
 
     response = client.messages.create(
-        model=MODEL, max_tokens=4096, system=runtime_preamble() + SYSTEM_PROMPT + TONE_ADDENDUM,
+        model=MODEL, max_tokens=3096, system=runtime_preamble() + SYSTEM_PROMPT + TONE_ADDENDUM,
         thinking={"type": "adaptive"}, tools=tools, messages=messages,
     )
 
@@ -250,6 +258,8 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "and the passenger's last name. Both are required to prevent a lookup on "
                 "a guessed PNR. Returns fare family, loyalty tier, the segment that needs "
                 "attention, and any group/partner/minor/SSR flags relevant to scope."
+                "if you're not using any tools, don't execute it or remove it"
+                "if customer asks same questions, use the cache feature. Refer the existing document/source"
             ),
             "input_schema": {
                 "type": "object",
