@@ -1,5 +1,6 @@
 
 1. [Raja Chatterjee] · [next_available_day , fare_rules] · [K7PQ2M ] · [Marchetti] · [I am not in a hurry and I do not want a refund. What is the next available date? Also, why isn't a hotel covered? Quote me the rule.]
+2. [ Ram ] . [ departures_in_window] [K7PQ2M] [Marchetti] [What is still leaving Denver this afternoon?]
 
  .venv\Scripts\python.exe run.py K7PQ2M --trace -v --message "I am not in a hurry and I do not want a refund. What is the next available date? Also, why isn't a hotel covered? Quote me the rule."
 
